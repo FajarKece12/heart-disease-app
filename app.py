@@ -72,6 +72,11 @@ def load_data(path=DATA_PATH):
     return pd.read_csv(path)
 
 
+
+@st.cache_resource
+def load_model_package():
+    return joblib.load("heart_disease_model_best.joblib")
+
 @st.cache_data
 def preprocess_data(df):
     df = df.copy()
@@ -259,6 +264,44 @@ try:
     processed_df = preprocess_data(raw_df)
     st.session_state.raw_df = raw_df
     st.session_state.processed_df = processed_df
+
+    model_package = load_model_package()
+    best_model = model_package["model"]
+    best_scaler = model_package["scaler"]
+    feature_columns = model_package["feature_columns"]
+    model_name = model_package["model_name"]
+    split = model_package["split"]
+
+    st.session_state.active_model = best_model
+    st.session_state.active_scaler = best_scaler
+    st.session_state.feature_columns = feature_columns
+    st.session_state.active_model_name = model_name
+    st.session_state.active_split = split
+
+    X_train, X_test, y_train, y_test, _ = split_and_scale(
+        processed_df,
+        ACTIVE_TEST_SIZE,
+    )
+
+    details = evaluate_model(best_model, X_test, y_test)
+
+    summary = pd.DataFrame(
+        [{
+            "Model": model_name,
+            "Split": split,
+            "Accuracy": details["Accuracy"],
+            "Precision": details["Precision"],
+            "Recall": details["Recall"],
+            "F1": details["F1"],
+            "AUC": details["AUC"],
+        }]
+    )
+
+    st.session_state.evaluation_summary = summary
+    st.session_state.evaluation_details = {
+        (model_name, split): details
+    }
+
 except FileNotFoundError:
     raw_df = None
     processed_df = None
@@ -454,7 +497,9 @@ elif page == "🚀 Training Model":
             st.subheader("Best Parameter yang Digunakan")
             st.json(BEST_MODEL_PARAMS)
 
-        if st.button("Train Model Best Parameter", type="primary"):
+        st.success(f"Model {st.session_state.active_model_name} dimuat dari heart_disease_model_best.joblib")
+
+        if False and st.button("Train Model Best Parameter", type="primary"):
             with st.spinner("Melatih model XGBoost..."):
                 start = time.time()
 
@@ -504,9 +549,18 @@ elif page == "📊 Evaluasi Model":
             hide_index=True,
         )
 
-        details = st.session_state.evaluation_details[
-            ("XGBoost Best Parameter", ACTIVE_SPLIT_LABEL)
-        ]
+        model_name = st.session_state.active_model_name
+        split = st.session_state.active_split
+        key = (model_name, split)
+
+        if key not in st.session_state.evaluation_details:
+            st.error(
+                f"Evaluasi untuk model {model_name} ({split}) tidak ditemukan."
+            )
+            st.write("Key yang tersedia:", list(st.session_state.evaluation_details.keys()))
+            st.stop()
+
+        details = st.session_state.evaluation_details[key]
 
         st.subheader("Metrik Evaluasi Detail")
         metrics_df = pd.DataFrame(
